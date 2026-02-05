@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8">
+  <title>WoT Battle Tracker</title>
+  <script src="https://unpkg.com/wotstat-widgets-sdk"></script>
+  <style>
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: sans-serif;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      background: transparent;
+    }
+    .tracker {
+      background: rgba(0,0,0,0.55);
+      border: 2px solid #ffc107;
+      border-radius: 1em;
+      padding: 1rem;
+      width: 300px;
+      box-shadow: 0 0 10px rgba(255,193,7,0.5);
+      text-align: center;
+    }
+    .tracker h2 {
+      margin: 0 0 0.5rem;
+      color: #ffc107;
+    }
+    .tracker p {
+      margin: 0.3rem 0;
+    }
+  </style>
+</head>
+<body>
+
+<div class="tracker">
+  <h2>WoT Battle Tracker</h2>
+  <p>Кредити: <span id="credits">0</span></p>
+  <p>Бої: <span id="battles">0</span></p>
+  <p>Перемоги: <span id="wins">0</span></p>
+</div>
+
+<script type="module">
+import { WidgetSDK } from 'https://unpkg.com/wotstat-widgets-sdk?module';
+
+const sdk = new WidgetSDK();
+
+let totalCredits = 0;
+let winCount = 0;
+const processedBattles = new Set();
+
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyt5kK9Vs7hVNevK4JY4YiubPdErlFpTi8JQ50i7AkeaKMKelBcJMQz40uol7rxiCtbpA/exec";
+
+function updateUI() {
+  document.getElementById('credits').textContent = totalCredits.toLocaleString();
+  document.getElementById('battles').textContent = processedBattles.size;
+  document.getElementById('wins').textContent = winCount;
+}
+
+function sendToSheet(payload) {
+  const query = new URLSearchParams(payload).toString();
+  fetch(`${SCRIPT_URL}?${query}`)
+    .then(r => r.text())
+    .then(t => console.log('Sheet:', t))
+    .catch(e => console.error('Sheet error:', e));
+}
+
+function isFrontline(result) {
+  return result?.common?.gameMode === 'frontline';
+}
+
+sdk.data.battle.onBattleResult.watch(result => {
+  if (!result || !result.personal) return;
+
+  const battleId = result.common?.arenaUniqueID;
+  if (!battleId) return;
+
+  if (processedBattles.has(battleId)) return;
+
+  if (isFrontline(result) && !result.common?.isFinished) return;
+
+  processedBattles.add(battleId);
+
+  const pid = Object.keys(result.personal)[0];
+  const personal = result.personal[pid];
+
+  const earned = personal.credits || 0;
+  const repair = personal.autoRepairCost || 0;
+  const equip  = (personal.autoEquipCost || []).reduce((a,b)=>a+b,0);
+  const load   = (personal.autoLoadCost || []).reduce((a,b)=>a+b,0);
+  const netCredits = earned - repair - equip - load;
+
+  totalCredits += netCredits;
+
+  const myId = sdk.data.player.id.value;
+  const teamId = result.players?.[myId]?.team;
+  const winner = result.common?.winnerTeam;
+  const isWin = teamId && winner && parseInt(teamId) === parseInt(winner);
+  if (isWin) winCount++;
+
+  const now = new Date();
+
+  const payload = {
+    time_iso: now.toISOString(),
+    time_local: now.toLocaleString('uk-UA'),
+
+    arena_id: battleId,
+    game_mode: result.common?.gameMode || '',
+    is_frontline: isFrontline(result),
+    is_finished: result.common?.isFinished ?? '',
+    duration: result.common?.duration ?? '',
+    phase: result.common?.phase ?? '',
+
+    map: sdk.data.map.name.value || '',
+    tank: sdk.data.tank.name.value || '',
+    tank_level: sdk.data.tank.level.value || '',
+    tank_class: sdk.data.tank.type.value || '',
+
+    my_team: teamId || '',
+    winner_team: winner || '',
+    win: isWin ? 1 : 0,
+
+    credits_raw: earned,
+    repair_cost: repair,
+    equip_cost: equip,
+    ammo_cost: load,
+    credits_net: netCredits,
+
+    xp: personal.xp || 0,
+    free_xp: personal.freeXP || 0,
+    bonds: personal.bonds || 0,
+    gold: personal.gold || 0,
+
+    premium: personal.isPremium || false,
+    booster_credits: personal.boosterCredits || 0,
+    booster_xp: personal.boosterXP || 0,
+
+    damage_dealt: personal.damageDealt || 0,
+    damage_received: personal.damageReceived || 0,
+    damage_blocked: personal.damageBlockedByArmor || 0,
+
+    assist_track: personal.damageAssisted || 0,
+    assist_spot: personal.spottedAssisted || 0,
+    assist_stun: personal.stunAssisted || 0,
+
+    frags: personal.frags || 0,
+    shots: personal.shots || 0,
+    hits: personal.hits || 0,
+    penetrations: personal.piercings || 0,
+
+    cap: personal.capturePoints || 0,
+    def: personal.defencePoints || 0,
+    mileage: personal.mileage || 0,
+
+    frontline_rank: personal.rank || '',
+    frontline_points: personal.frontlinePoints || ''
+  };
+
+  sendToSheet(payload);
+  updateUI();
+});
+</script>
+
+</body>
+</html>
